@@ -1,0 +1,47 @@
+simulator:
+  mode: listener
+  count: 4
+  backend: auto
+  config_output_dir: /etc/swanctl
+
+linux:
+  interface: eth1
+  local_ip_range: 10.10.10.1-10.10.10.4
+  bind_addresses: true
+  route_based: false
+
+remote:
+  peer_ip: 203.0.113.10
+  ike_port: 500
+  natt_port: 4500
+  nat_t: true
+
+ike:
+  version: ikev2
+  local_id: "%local_ip%"
+  remote_id: "%any"
+  auth_method: psk
+  psk: "change-me"
+
+phase1:
+  encryption: aes256
+  authentication: sha256
+  prf: prfsha256
+  dhgroup: modp2048
+  lifetime: 86400s
+
+phase2:
+  encryption: aes256
+  authentication: sha256
+  pfs: modp2048
+  lifetime: 3600s
+  local_ts: 0.0.0.0/0
+  remote_ts: 0.0.0.0/0
+  mode: tunnel
+
+responder:
+  uniqueids: false
+  dpd_delay: 30s
+  dpd_timeout: 120s
+  close_action: none
+

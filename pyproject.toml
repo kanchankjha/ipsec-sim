@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ipsec-sim"
+version = "0.1.0"
+description = "Linux strongSwan-based IPsec scale simulator"
+readme = "README.md"
+requires-python = ">=3.8"
+authors = [
+  { name = "IPsec Simulator Maintainers" }
+]
+dependencies = [
+  "PyYAML>=6.0"
+]
+
+[project.scripts]
+ipsec-sim = "ipsec_sim.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
