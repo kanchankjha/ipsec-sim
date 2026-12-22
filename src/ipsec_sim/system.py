@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,23 +34,70 @@ def detect_backend(requested: str) -> str:
     return "ipsecconf"
 
 
-def install_commands() -> List[Command]:
-    return [
+def install_commands(
+    backend: str = "swanctl", *, keep_daemon: bool = False, start_service: bool = False
+) -> List[Command]:
+    packages = ["iproute2", "iptables", "iputils-ping", "strongswan-pki"]
+    if backend == "ipsecconf":
+        packages.append("strongswan-starter")
+    else:
+        packages.append("strongswan-swanctl")
+        if not keep_daemon:
+            packages.append("charon-systemd")
+    commands = [
         Command(["apt-get", "update"]),
-        Command(
-            [
-                "apt-get",
-                "install",
-                "-y",
-                "strongswan",
-                "strongswan-swanctl",
-                "strongswan-pki",
-                "strongswan-starter",
-                "iproute2",
-                "iptables",
-            ]
-        ),
+        Command(["apt-get", "install", "-y", "--no-remove", "--no-upgrade", *packages]),
     ]
+    if start_service:
+        commands.append(Command(["systemctl", "enable", "--now", "strongswan.service"]))
+    return commands
+
+
+def _package_installed(package: str) -> bool:
+    result = subprocess.run(
+        ["dpkg-query", "-W", "-f", "${db:Status-Status}", package],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0 and result.stdout.strip() == "installed"
+
+
+def _vici_ready() -> bool:
+    if not shutil.which("swanctl"):
+        return False
+    try:
+        result = subprocess.run(["swanctl", "--stats"], capture_output=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def install_dependencies(backend: str, *, dry_run: bool = False) -> None:
+    apt_host = sys.platform == "linux" and shutil.which("apt-get") and shutil.which("dpkg-query")
+    if not apt_host and not dry_run:
+        raise CommandError("Automatic installation requires a Linux host with APT.")
+    if not dry_run and os.geteuid() != 0:
+        raise CommandError("Run ipsec-sim install with sudo to install Linux packages.")
+
+    legacy = bool(apt_host and _package_installed("strongswan-starter"))
+    modern = bool(apt_host and _package_installed("charon-systemd"))
+    vici_ready = bool(apt_host and backend == "swanctl" and _vici_ready())
+    if backend == "ipsecconf" and modern:
+        raise CommandError("charon-systemd is installed. Use a separate lab host for strongswan-starter.")
+    systemd = Path("/run/systemd/system").is_dir() and shutil.which("systemctl")
+    start_service = bool(backend == "swanctl" and not legacy and not vici_ready and (systemd or not apt_host))
+    run_commands(
+        install_commands(backend, keep_daemon=legacy or vici_ready, start_service=start_service),
+        dry_run=dry_run,
+    )
+    if dry_run or backend == "ipsecconf":
+        return
+    if _vici_ready():
+        print("Linux dependencies installed. strongSwan VICI is reachable.")
+    elif start_service:
+        raise CommandError("Linux packages are installed, but VICI did not respond. Check strongswan.service.")
+    else:
+        print("Linux dependencies installed. Start your strongSwan daemon with VICI enabled before bringing up the fleet.")
 
 
 def setup_commands(cfg: AppConfig) -> List[Command]:
@@ -131,14 +180,14 @@ def initiate_commands(cfg: AppConfig, backend: str) -> List[Command]:
 
 
 def status_commands(backend: Optional[str] = None) -> List[Command]:
+    xfrm = [Command(["ip", "xfrm", "state", "list", "nokeys"]), Command(["ip", "xfrm", "policy"])]
     if backend == "ipsecconf":
-        return [Command(["ipsec", "statusall"]), Command(["ip", "xfrm", "state"]), Command(["ip", "xfrm", "policy"])]
+        return [Command(["ipsec", "statusall"]), *xfrm]
     if backend == "swanctl":
-        return [Command(["swanctl", "--list-sas"]), Command(["ip", "xfrm", "state"]), Command(["ip", "xfrm", "policy"])]
+        return [Command(["swanctl", "--list-sas"]), *xfrm]
     return [
         Command(["sh", "-c", "command -v swanctl >/dev/null 2>&1 && swanctl --list-sas || ipsec statusall"]),
-        Command(["ip", "xfrm", "state"]),
-        Command(["ip", "xfrm", "policy"]),
+        *xfrm,
     ]
 
 
@@ -185,7 +234,7 @@ def doctor() -> List[str]:
         lines.append(f"{name}: {'found at ' + path if path else 'missing'}")
 
     if checks["ip"]:
-        xfrm_state = subprocess.run(["ip", "xfrm", "state"], capture_output=True, text=True)
+        xfrm_state = subprocess.run(["ip", "xfrm", "state", "list", "nokeys"], capture_output=True, text=True)
         lines.append(f"kernel xfrm: {'available' if xfrm_state.returncode == 0 else 'unavailable'}")
 
         xfrm_link = subprocess.run(["ip", "link", "help"], capture_output=True, text=True)

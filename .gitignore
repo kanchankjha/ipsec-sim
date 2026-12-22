@@ -8,3 +8,7 @@ dist/
 build/
 .coverage
 
+
+# Lab credentials and generated strongSwan configurations
+*.psk
+/rendered/

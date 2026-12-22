@@ -1,273 +1,109 @@
 # ipsec-sim
 
-`ipsec-sim` is a Linux IPsec scale simulator built around strongSwan. It generates many listener or initiator tunnel profiles from one YAML file, configures local interface addresses, and loads strongSwan using either the modern `swanctl` backend or a legacy `ipsec.conf` backend for older Linux distributions.
+Run multiple strongSwan IPsec peers on one Linux host. Each peer gets an IKE address and a dedicated `/32` target you can ping from behind the router.
 
-The default mode is listener/responder and the default IKE version is IKEv2.
+## Quick start
 
-## Supported Platforms
-
-Primary targets:
-
-- Ubuntu
-- Kali Linux
-
-Compatibility strategy:
-
-- Prefer `swanctl` and VICI where available.
-- Fall back to legacy `ipsec.conf`/starter on older strongSwan installs.
-- Use policy-based IPsec by default for broad Linux compatibility.
-- Use XFRM interfaces only when explicitly enabled and supported by the kernel/iproute2.
-
-## Install
-
-Development install:
+**1. Clone and install on Debian, Ubuntu, or Kali.** Run from a regular account with Git installed and sudo access.
 
 ```bash
+git clone https://github.com/kanchankjha/ipsec-sim.git
 cd ipsec-sim
-python3 -m pip install -e .
+./install.sh
 ```
 
-Install system dependencies:
+The installer creates `.venv`, installs the Python and Linux packages, and starts strongSwan on a fresh systemd host. On a host without systemd, start strongSwan with VICI using the host's service manager.
+
+**2. Edit `fleet.yaml`.** Reserve the IKE addresses on the interface's subnet and put the matching lab PSK in `lab.psk` beside the YAML with permissions `0600`.
 
 ```bash
-sudo ipsec-sim install
+test -e fleet.yaml || cp examples/managed.yaml fleet.yaml
+test -e lab.psk || install -m 600 examples/lab.psk.example lab.psk
 ```
 
-Preview install commands without changing the system:
-
-```bash
-ipsec-sim install --dry-run
-```
-
-Check local host capability:
-
-```bash
-ipsec-sim doctor
-```
-
-## Quick Start
-
-Validate a config:
-
-```bash
-ipsec-sim validate examples/listener.yaml
-```
-
-Generate strongSwan config into a local directory:
-
-```bash
-ipsec-sim generate examples/listener.yaml --output-dir ./rendered
-```
-
-Show commands that would configure Linux addresses and load strongSwan:
-
-```bash
-ipsec-sim up examples/listener.yaml --dry-run
-```
-
-Apply on a Linux host:
-
-```bash
-sudo ipsec-sim up examples/listener.yaml
-```
-
-Cleanup:
-
-```bash
-sudo ipsec-sim down examples/listener.yaml
-```
-
-Status:
-
-```bash
-ipsec-sim status
-```
-
-## Configuration Options
-
-### simulator
+The [PSK sample](examples/lab.psk.example) is one line of plain text. Replace the sample with the router's lab PSK. Enter the key without quotes or a `PSK` prefix.
 
 ```yaml
-simulator:
-  mode: listener
-  count: 100
-  backend: auto
-  config_output_dir: /etc/swanctl
-  cleanup_on_exit: true
-  batch_size: 50
-  startup_delay_ms: 100
+interface: eth0
+peer_ips: 192.168.1.10-192.168.1.109
+ping_ips: 10.1.1.10-10.1.1.109
+router_ip: 192.168.1.2
+router_lan: 172.16.50.0/24
+psk_file: ./lab.psk
 ```
 
-- `mode`: `listener`, `initiator`, or `mixed`. Default: `listener`.
-- `count`: Number of tunnel profiles/local IPs to generate. Default: `1`.
-- `backend`: `auto`, `swanctl`, or `ipsecconf`. Default: `auto`.
-- `config_output_dir`: Target config directory. For `swanctl`, default is `/etc/swanctl`; for `ipsecconf`, generated files are written under the selected output directory before being copied or referenced.
-- `cleanup_on_exit`: Whether cleanup should remove generated local addresses/interfaces. Default: `true`.
-- `batch_size`: Number of tunnels to initiate per batch in initiator/mixed mode. Default: `50`.
-- `startup_delay_ms`: Delay between initiation batches. Default: `100`.
+This creates 100 IKEv2 listeners. On the router, configure each tunnel to reach its matching ping target. For the first tunnel, use peer `192.168.1.10`, remote selector `10.1.1.10/32`, and local selector `172.16.50.0/24`.
 
-### linux
+**3. Bring up the fleet and test from the router's LAN.**
 
-```yaml
-linux:
-  interface: eth1
-  local_ip_range: 10.10.10.1-10.10.10.100
-  bind_addresses: true
-  route_based: false
-  xfrm_interface_prefix: ipsec
-  namespace_mode: false
+```bash
+.venv/bin/ipsec-sim up fleet.yaml --dry-run
+sudo .venv/bin/ipsec-sim up fleet.yaml
+sudo .venv/bin/ipsec-sim status fleet.yaml
 ```
 
-- `interface`: Linux interface used for IKE/ESP/NAT-T traffic. Required.
-- `local_ip_range`: Local simulator IP range. Required.
-- `bind_addresses`: Add generated `/32` addresses to the interface. Default: `true`.
-- `route_based`: Enable XFRM route-based mode. Default: `false`.
-- `xfrm_interface_prefix`: Prefix for generated XFRM interfaces. Default: `ipsec`.
-- `namespace_mode`: Reserved for future namespace isolation. Default: `false`.
+From a host behind the router, run `ping 10.1.1.10`. Use `status fleet.yaml 10.1.1.10` to check that the peer has an installed CHILD SA and traffic in both directions.
 
-### remote
+## Peer commands
 
-```yaml
-remote:
-  peer_ip: 203.0.113.10
-  ike_port: 500
-  natt_port: 4500
-  nat_t: true
-```
+Run these with `sudo .venv/bin/ipsec-sim`. Use `all`, a peer index, an IKE or ping IP, or the generated peer name.
 
-- `peer_ip`: Single remote peer IP. Optional in listener mode; required in initiator and mixed mode. If omitted in listener mode, `%any` is used and a validation warning is emitted.
-- `ike_port`: UDP IKE port. Default: `500`.
-- `natt_port`: UDP NAT-T port. Default: `4500`.
-- `nat_t`: Enable NAT traversal. Default: `true`.
+| Command | What it does |
+| --- | --- |
+| `start fleet.yaml all` | Start all peers |
+| `status fleet.yaml 10.1.1.10` | Show one peer's state and packet counters |
+| `monitor fleet.yaml all` | Watch state changes across the fleet |
+| `stop fleet.yaml 10.1.1.10` | Stop one peer and keep its addresses reserved |
+| `restart fleet.yaml 10.1.1.10` | Restart one peer |
+| `events fleet.yaml` | Read the state-change log |
+| `down fleet.yaml` | Remove the fleet and release its addresses |
 
-### ike
+Keep `monitor` running during a test to log changes as it observes them. Logs remain available until reboot.
 
-```yaml
-ike:
-  version: ikev2
-  local_id: "%local_ip%"
-  remote_id: "%any"
-  auth_method: psk
-  psk: "change-me"
-  certificates:
-    ca_cert: null
-    local_cert: null
-    private_key: null
-```
+## Common settings
 
-- `version`: `ikev2` or `ikev1`. Default: `ikev2`.
-- `local_id`: Local IKE identity. `%local_ip%` expands to the generated local IP. Default: `%local_ip%`.
-- `remote_id`: Remote identity. Default: `%any`.
-- `auth_method`: `psk` or `cert`. Default: `psk`.
-- `psk`: Pre-shared key when `auth_method` is `psk`.
-- `certificates.ca_cert`: CA certificate path for certificate authentication.
-- `certificates.local_cert`: Local certificate path.
-- `certificates.private_key`: Local private key path.
+- Set `count: 2` to try the first two peers. The IP ranges are inclusive.
+- Set `router_lan: any` or `router_lan: 0.0.0.0/0` to allow any IPv4 source in the tunnel. The router's peer IP stays fixed, and its remote selector is still the matching ping `/32`. The simulator uses its existing return routes.
+- Set `ike_version: ikev1` if your strongSwan build supports IKEv1. Use `both` to accept either version as a listener.
+- Set `mode: initiator` to have the simulator start the tunnels. Set `router_id` if the router uses an IKE identity different from its IP.
+- Use `validate fleet.yaml --csv` to export the peer mapping.
 
-### phase1
+To match the router's Phase 1 and Phase 2 settings, copy [ipsec-parameters.yaml](examples/ipsec-parameters.yaml) beside `fleet.yaml` and add `ipsec_file: ./ipsec-parameters.yaml` to `fleet.yaml`.
 
 ```yaml
+ike_version: ikev2
 phase1:
   encryption: aes256
   authentication: sha256
   prf: prfsha256
-  dhgroup: modp2048
-  lifetime: 86400s
-```
+  key_exchange: modp2048
+  # additional_key_exchange: modp3072  # IKEv2 with strongSwan 6.0+
+  lifetime: 28800
 
-- `encryption`: IKE encryption algorithm, for example `aes128`, `aes256`, `aes256gcm16`, `3des`.
-- `authentication`: IKE integrity algorithm, for example `sha1`, `sha256`, `sha384`, `sha512`.
-- `prf`: IKE PRF, for example `prfsha1`, `prfsha256`, `prfsha384`, `prfsha512`.
-- `dhgroup`: DH group, for example `modp1024`, `modp2048`, `modp3072`, `ecp256`, `ecp384`.
-- `lifetime`: IKE SA lifetime/rekey time. Default: `86400s`.
-
-The generated IKE proposal format is:
-
-```text
-<encryption>-<authentication>-<prf>-<dhgroup>
-```
-
-### phase2
-
-```yaml
 phase2:
   encryption: aes256
   authentication: sha256
-  pfs: modp2048
-  lifetime: 3600s
-  local_ts: 0.0.0.0/0
-  remote_ts: 0.0.0.0/0
-  mode: tunnel
+  pfs_group: none
+  lifetime: 3600
 ```
 
-- `encryption`: ESP encryption algorithm.
-- `authentication`: ESP integrity algorithm.
-- `pfs`: PFS group. Use `none` to disable PFS.
-- `lifetime`: CHILD SA lifetime/rekey time. Default: `3600s`.
-- `local_ts`: Local traffic selector. Default: `0.0.0.0/0`.
-- `remote_ts`: Remote traffic selector. Default: `0.0.0.0/0`.
-- `mode`: `tunnel` or `transport`. Default: `tunnel`.
+Use strongSwan algorithm names such as `modp2048` for DH group 14. Use `authentication: none` for AEAD ciphers such as AES-GCM and `pfs_group: none` to disable PFS. Lifetimes are hard limits in seconds and also accept units such as `8h`. strongSwan starts renewal before those limits.
 
-The generated ESP proposal format is:
+Fields in `fleet.yaml` take precedence. For multiple proposals, use `ike_proposals` or `esp_proposals` in place of the corresponding phase block.
 
-```text
-<encryption>-<authentication>-<pfs>
-```
+<details>
+<summary>Native strongSwan profiles and legacy YAML</summary>
 
-If `pfs: none`, the DH/PFS suffix is omitted.
-
-### responder
+For certificates or other native strongSwan options, replace `psk_file` with the following settings and use an empty, dedicated strongSwan instance.
 
 ```yaml
-responder:
-  accept_dynamic_peers: false
-  uniqueids: false
-  dpd_delay: 30s
-  dpd_timeout: 120s
-  close_action: none
+profile_file: ./native-profile.conf
+dedicated: true
+vici_socket: /run/ipsec-sim-charon.vici
 ```
 
-- `accept_dynamic_peers`: Allow `%any` remote peer when `remote.peer_ip` is unset. Default: `false`.
-- `uniqueids`: strongSwan unique ID behavior. Default: `false`.
-- `dpd_delay`: DPD delay. Default: `30s`.
-- `dpd_timeout`: DPD timeout. Default: `120s`.
-- `close_action`: CHILD SA close action. Default: `none`.
+The [certificate template](examples/native-profile.conf) uses `sim.example.test` and `router.example.test` as IKE identities. Keep its directory writable for staging. Put the simulator certificate in `x509/`, its key in `private/`, and the trust anchor in `x509ca/` beside the template. Set up the dedicated instance's firewall and any custom routes or XFRM interfaces.
 
-### initiator
+The original [listener](examples/listener.yaml) and [initiator](examples/initiator.yaml) YAML still use the original CLI path. Their `up` command writes to `/etc`, so use it on a dedicated lab host.
 
-```yaml
-initiator:
-  enabled: false
-  initiate_on_start: false
-  retry_count: 3
-  retry_interval: 5s
-```
-
-- `enabled`: Enable initiator behavior. Automatically true when `simulator.mode` is `initiator` or `mixed`.
-- `initiate_on_start`: Initiate generated children after loading config. Default: `false` for listener, `true` for initiator/mixed.
-- `retry_count`: Reserved for future retry loops. Default: `3`.
-- `retry_interval`: Reserved for future retry loops. Default: `5s`.
-
-### logging
-
-```yaml
-logging:
-  level: info
-  strongswan_log_level: 1
-  json_status: true
-```
-
-### system
-
-```yaml
-system:
-  install_packages: true
-  manage_strongswan_service: true
-  sysctl_tuning: true
-```
-
-## Security Notes
-
-Listener mode with `remote.peer_ip` unset uses `%any`. That is useful in a lab, but it allows any peer that can authenticate with the configured credential. For realistic simulation, set `remote.peer_ip`.
-
-Do not use production PSKs in test configs.
+</details>

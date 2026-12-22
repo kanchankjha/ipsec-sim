@@ -1,0 +1,14 @@
+ike_version: ikev2
+phase1:
+  encryption: aes256
+  authentication: sha256
+  prf: prfsha256
+  key_exchange: modp2048
+  # additional_key_exchange: modp3072  # IKEv2 with strongSwan 6.0+
+  lifetime: 28800
+
+phase2:
+  encryption: aes256
+  authentication: sha256
+  pfs_group: none
+  lifetime: 3600

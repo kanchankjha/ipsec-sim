@@ -1,0 +1,7 @@
+interface: eth0
+peer_ips: 192.168.1.10-192.168.1.109
+ping_ips: 10.1.1.10-10.1.1.109
+router_ip: 192.168.1.2
+router_lan: 172.16.50.0/24
+psk_file: ./lab.psk
+# ipsec_file: ./ipsec-parameters.yaml

@@ -25,7 +25,7 @@ def test_mixed_mode_renders_bidirectional_swanctl_establishment(tmp_path: Path):
     ]
     assert check == [
         ["swanctl", "--list-sas"],
-        ["ip", "xfrm", "state"],
+        ["ip", "xfrm", "state", "list", "nokeys"],
         ["ip", "xfrm", "policy"],
     ]
 
@@ -47,7 +47,7 @@ def test_mixed_mode_renders_bidirectional_legacy_establishment(tmp_path: Path):
     ]
     assert check == [
         ["ipsec", "statusall"],
-        ["ip", "xfrm", "state"],
+        ["ip", "xfrm", "state", "list", "nokeys"],
         ["ip", "xfrm", "policy"],
     ]
 

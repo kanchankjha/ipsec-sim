@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Dict, List
 
 from .config import AppConfig, selected_local_ips
@@ -191,6 +193,13 @@ def write_rendered_files(files: Dict[str, str], output_dir: str) -> List[Path]:
     written: List[Path] = []
     for name, content in files.items():
         target = path / name
-        target.write_text(content, encoding="utf-8")
+        with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path, delete=False) as staged:
+            pending = Path(staged.name)
+            try:
+                staged.write(content)
+                staged.flush()
+                os.replace(pending, target)
+            finally:
+                pending.unlink(missing_ok=True)
         written.append(target)
     return written

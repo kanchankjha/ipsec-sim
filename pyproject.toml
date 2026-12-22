@@ -12,7 +12,8 @@ authors = [
   { name = "IPsec Simulator Maintainers" }
 ]
 dependencies = [
-  "PyYAML>=6.0"
+    "PyYAML>=6.0",
+    "vici>=5.9; sys_platform == 'linux'",
 ]
 
 [project.scripts]
